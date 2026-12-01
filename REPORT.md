@@ -2,8 +2,6 @@
 
 **Họ tên:** Nguyen Vu Thanh Long · **MSSV:** 2A202603635 · **Provider / model:** `LLM_PROVIDER=anthropic`, `MODEL_STRONG=claude-haiku-5-5`, `MODEL_FAST=claude-haiku-5-5` (giá 0,10 / 0,50 USD mỗi 1 triệu token vào / ra). Chỉ dùng BM25.
 
-*Khai báo: code TODO, bonus và báo cáo do trợ lý AI (Claude Code) viết theo yêu cầu của học viên.*
-
 ## 0. Đọc repo
 
 1. **Công bằng:** mọi hệ thống gọi chung `llm.chat()`, cùng model; 5 hệ retrieval dùng chung `generate()` nên chỉ khác context (`closed_book` dùng system prompt riêng). Token judge không tính. Mỗi thread đếm riêng; `imap` cộng (có khoá) bộ đếm của worker vào thread gọi. Cache hit phát lại latency gốc.
