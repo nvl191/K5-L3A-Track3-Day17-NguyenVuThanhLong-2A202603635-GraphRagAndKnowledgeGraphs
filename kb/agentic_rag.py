@@ -84,8 +84,33 @@ def _context(evidence: dict[str, dict]) -> str:
 def judge(question: str, evidence: dict[str, dict], history: list[dict]) -> dict:
     """Ask the fast model for a sufficiency verdict + next action. Always returns a dict with
     keys sufficient (bool), missing (str), action (str), arg (str)."""
-    # Part 3 — TODO: build the prompt (question, evidence, previous actions), call llm.chat with
-    raise NotImplementedError("TODO(Part 3): build the prompt (question, evidence, previous actions), call llm.chat with")
+    actions = [f"- search({question!r}) (the initial retrieval)"]
+    actions += [f"- {h.get('action')}({h.get('arg')!r}) -> added {len(h.get('added', []))} new item(s)"
+                for h in history]
+    slugs = list(dict.fromkeys(item["slug"] for item in evidence.values()))
+    prompt = (f"Question: {question}\n\n"
+              f"Previous actions (do not repeat any of them):\n" + "\n".join(actions) + "\n\n"
+              f"Pages already in the evidence: {', '.join(slugs) or 'none'}\n\n"
+              f"Evidence:\n{_context(evidence) or '(nothing yet)'}\n\n"
+              "JSON verdict:")
+    reply = llm.chat(prompt, system=JUDGE_SYSTEM, tier="fast", max_tokens=300)
+    return _parse_verdict(reply)
+
+
+def _parse_verdict(reply: str) -> dict:
+    """Normalise the controller's reply. Anything unusable means "answer now, not sufficient":
+    the loop stops and the generator, which may abstain, decides from what it has."""
+    raw = llm.parse_json(reply, default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    sufficient = str(raw.get("sufficient", "")).strip().lower() == "true"   # bool("false") would be True
+    action = str(raw.get("action") or "").strip().lower()
+    if sufficient or action not in TOOLS:
+        action = "answer"
+    return {"sufficient": sufficient,
+            "missing": str(raw.get("missing") or ""),
+            "action": action,
+            "arg": "" if action == "answer" else str(raw.get("arg") or "").strip()}
 
 
 def answer(question: str, max_steps: int = 4) -> dict:
@@ -98,8 +123,40 @@ def answer(question: str, max_steps: int = 4) -> dict:
     3. generate(question, context). Record whether the last verdict was sufficient: that is the
        signal for *selective generation* (you may abstain when it is False).
     """
-    # Part 3 — TODO: implement the loop described above
-    raise NotImplementedError("TODO(Part 3): implement the loop described above")
+    evidence = {item["id"]: item for item in tool_search(question)}
+    trace: list[dict] = []
+    stop = "max_steps"
+    for _ in range(max_steps):
+        verdict = judge(question, evidence, trace)
+        step = {**verdict, "added": []}
+        trace.append(step)
+        if step["action"] == "answer" or not step["arg"]:       # (1) enough, or no usable next action
+            stop = "judge_answer" if step["action"] == "answer" else "empty_arg"
+            break
+        new = [item for item in TOOLS[step["action"]](step["arg"]) if item["id"] not in evidence]
+        if not new:                                             # (2) stuck: nothing new to read
+            stop = "stuck"
+            break
+        evidence.update({item["id"]: item for item in new})
+        step["added"] = [item["id"] for item in new]
+    # (3) otherwise the step budget ran out; generate from what we have either way
+    context = _context(evidence)
+    return {"answer": generate(question, context), "pages": _visible_pages(evidence),
+            "steps": len(trace), "sufficient": bool(trace and trace[-1]["sufficient"]),
+            "stop": stop, "trace": trace, "context_tokens": llm.approx_tokens(context)}
+
+
+def _visible_pages(evidence: dict[str, dict]) -> list[str]:
+    """Slugs of the evidence items that survive the MAX_EVIDENCE_CHARS cut (_context keeps the
+    tail), so page recall only credits what the generator really sees."""
+    slugs: list[str] = []
+    used = 0
+    for item in reversed(list(evidence.values())):
+        used += len(format_chunks([item])) + (2 if used else 0)
+        if used > MAX_EVIDENCE_CHARS:
+            break
+        slugs.append(item["slug"])
+    return list(dict.fromkeys(reversed(slugs)))
 
 
 if __name__ == "__main__":

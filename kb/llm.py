@@ -28,6 +28,7 @@ from . import config
 
 _CACHE_FILE = config.CACHE_DIR / "llm_cache.jsonl"
 _lock = threading.Lock()
+_load_lock = threading.Lock()
 _cache: dict[str, dict] | None = None
 
 
@@ -115,14 +116,19 @@ def approx_tokens(text: str) -> int:
 def _load_cache() -> dict[str, dict]:
     global _cache
     if _cache is None:
-        _cache = {}
-        if _CACHE_FILE.exists():
-            for line in _CACHE_FILE.read_text().splitlines():
-                try:
-                    row = json.loads(line)
-                    _cache[row["key"]] = row
-                except (json.JSONDecodeError, KeyError):
-                    continue
+        with _load_lock:
+            if _cache is None:
+                loaded: dict[str, dict] = {}
+                if _CACHE_FILE.exists():
+                    for line in _CACHE_FILE.read_text().splitlines():
+                        try:
+                            row = json.loads(line)
+                            loaded[row["key"]] = row
+                        except (json.JSONDecodeError, KeyError):
+                            continue
+                # Publish only once complete: parallel first calls must not see a half-read
+                # cache, or they pay again and get a different answer than the cached one.
+                _cache = loaded
     return _cache
 
 
